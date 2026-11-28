@@ -98,3 +98,23 @@ alias manually.
    Set `"dry_run":false` to apply the scan, beginning at the first page.
    Pass each returned `next_after_game_id` as `after_game_id` until it is null.
    For a failed invocation, retry the same payload.
+
+## Player import
+
+Apply the web service's `010-player-import` Liquibase migration, then grant
+access to the production database roles from an administrator account:
+
+```sh
+psql --dbname="$TROPHYQUEST_DATABASE" --set=web_service_role="$WEB_SERVICE_DB_ROLE" \
+  --set=psn_fetcher_role="$PSN_FETCHER_DB_ROLE" --file=player_import_postgres_grants.sql
+```
+
+The production EC2 role `tq-ec2-ssm-role` already has
+`lambda:InvokeFunction` permission for `trophyquest-psn-fetcher:prod` through
+`tq-ec2-inline-policy`. This deployment requires no Terraform apply.
+
+Deploy `trophyquest-psn` before exposing the web service and frontend updates.
+When targeting a different fetcher alias, set `PSN_FETCHER_FUNCTION` on the web
+service and verify that the runtime role can invoke that alias. The fetcher
+expects two asynchronous retry attempts, and the application allows up to
+30 minutes for an import request.
