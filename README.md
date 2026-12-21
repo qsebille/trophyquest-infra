@@ -118,3 +118,50 @@ When targeting a different fetcher alias, set `PSN_FETCHER_FUNCTION` on the web
 service and verify that the runtime role can invoke that alias. The fetcher
 expects two asynchronous retry attempts, and the application allows up to
 30 minutes for an import request.
+
+## PSN Lambda access to Parameter Store
+
+The PSN functions and their execution roles already exist outside this Terraform
+configuration. `terraform/envs/prod/psn.tf` adds one inline policy to each of
+`tq-lambda-psn-fetcher-role` and `tq-lambda-psn-refresher-role`. Each grants only
+`ssm:GetParameter` on
+`arn:aws:ssm:eu-west-3:<account-id>:parameter/trophyquest/psn/npsso`.
+The Standard SecureString uses the AWS managed key `alias/aws/ssm`. No additional
+KMS grant is needed with that key's default policy. The rotation operator
+needs `ssm:PutParameter` on the same ARN. The deployment role needs neither grant.
+
+Keep the value out of Terraform, including data sources, imports, tfvars,
+outputs and plans. Only the script in the PSN repository writes the parameter.
+
+Before migration, verify both execution roles and network configurations.
+Run from the infrastructure repository with production credentials.
+
+```bash
+export AWS_REGION=eu-west-3 AWS_PAGER=""
+aws sts get-caller-identity
+for service in fetcher refresher; do
+  for qualifier in '$LATEST' prod; do
+    aws lambda get-function-configuration --function-name "trophyquest-psn-$service" \
+      --qualifier "$qualifier" --query '[FunctionName,Version,Role,VpcConfig.VpcId,Runtime]' --output text
+  done
+done
+cd terraform/envs/prod
+terraform init
+terraform fmt -check
+terraform validate
+terraform plan -out=psn.tfplan
+```
+
+Both functions were outside a customer VPC at migration review, with public
+HTTPS access to the regional SSM endpoint. If that changes, check DNS, routing,
+security groups, network ACLs and existing outbound HTTPS or an existing SSM
+interface endpoint and its policy. PSN also requires outbound access. Stop
+if connectivity is missing. Obtain approval before adding paid networking.
+
+Review the plan for the two expected policy additions only. Keep the existing
+image uploader bootstrap ZIP available as described above. After review run
+`terraform apply psn.tfplan`. Allow IAM propagation before the PSN deployment.
+Follow the **NPSSO migration and rollback** section of the `trophyquest-psn`
+README to initialize the parameter, release, verify both aliases and clean up.
+Keep both policies and the parameter while any SSM-based version may run,
+including during rollback.
