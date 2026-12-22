@@ -25,6 +25,11 @@ resource "aws_s3_object" "image_uploader_bootstrap" {
   source       = local.image_uploader_zip
   source_hash  = filebase64sha256(local.image_uploader_zip)
   content_type = "application/zip"
+
+  lifecycle {
+    # GitHub releases own code updates after the initial bootstrap.
+    ignore_changes = [key, source, source_hash]
+  }
 }
 
 resource "aws_secretsmanager_secret" "image_uploader_postgres" {
@@ -187,7 +192,7 @@ resource "aws_iam_role_policy_attachments_exclusive" "image_uploader_scheduler" 
 resource "aws_scheduler_schedule" "image_uploader" {
   name                = "${local.image_uploader_name}-schedule"
   group_name          = "default"
-  state               = "DISABLED"
+  state               = "ENABLED"
   schedule_expression = "rate(15 minutes)"
 
   flexible_time_window {
@@ -198,10 +203,10 @@ resource "aws_scheduler_schedule" "image_uploader" {
     arn      = aws_lambda_alias.image_uploader_prod.arn
     role_arn = aws_iam_role.image_uploader_scheduler.arn
     input = jsonencode({
-      player_avatar_limit      = 5
-      trophy_suite_image_limit = 5
-      trophy_icon_limit        = 5
-      igdb_image_limit         = 5
+      player_avatar_limit      = 10
+      trophy_suite_image_limit = 10
+      trophy_icon_limit        = 100
+      igdb_image_limit         = 20
     })
   }
 

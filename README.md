@@ -6,8 +6,10 @@ Terraform configuration for TrophyQuest production. Run Terraform from
 ## Image uploader Lambda
 
 Terraform provisions `trophyquest-image-uploader` in `eu-west-3` with Python
-3.12 on ARM64, a published version, the `prod` alias, and a disabled
-EventBridge schedule. The first apply also imports the existing execution role,
+3.12 on ARM64, a published version, the `prod` alias, and an enabled
+EventBridge schedule running every 15 minutes. Each run processes up to
+10 player avatars, 10 suite images, 100 trophy icons and 20 IGDB images.
+The first apply also imports the existing execution role,
 Scheduler role and CloudWatch log group. It replaces the two imported roles'
 managed policy attachments with dedicated inline policies.
 
@@ -25,13 +27,18 @@ terraform plan -out=image-uploader.tfplan
 
 The default ZIP path is `trophyquest-images/out/image-uploader.zip` in the
 workspace. Override `image_uploader_zip_path` for a different checkout layout.
-Keep the same artifact available for Terraform runs. Terraform uploads it to
-`trophyquest-artifacts` under a content-addressed key on apply. The GitHub
+Keep a ZIP available for Terraform to evaluate the file hashes. Terraform
+uploads it to `trophyquest-artifacts` under a content-addressed key at creation.
+Later local builds and path changes leave the existing bootstrap object intact.
+The GitHub
 release workflow owns subsequent code updates and moves `prod` after a new
 version is active. After a Terraform configuration change, promote the newly
 published version explicitly before expecting that configuration on `prod`.
 
 ### Before the first invocation
+
+For a fresh deployment only, set the schedule state to `DISABLED` before the
+first apply and restore `ENABLED` after the checks below.
 
 1. Apply the web service Liquibase image-cache changeset. Create a dedicated
    PostgreSQL login and grant access from a database administrator account.
@@ -165,3 +172,39 @@ Follow the **NPSSO migration and rollback** section of the `trophyquest-psn`
 README to initialize the parameter, release, verify both aliases and clean up.
 Keep both policies and the parameter while any SSM-based version may run,
 including during rollback.
+
+## PSN alerts (production)
+
+Before planning from `terraform/envs/prod`, put the following setting in the
+ignored `psn-alerts.auto.tfvars` file, replacing the example address, or set
+`TF_VAR_psn_alert_email` in the deployment environment. This input is required
+for all production plans. Do not put the address in the tracked terraform.tfvars.
+Terraform marks it sensitive but the SNS endpoint remains in state.
+
+```hcl
+psn_alert_email = "ops@example.org"
+```
+
+Review the full production plan before applying. After deployment, the recipient
+must confirm the SNS subscription by email. Verify its status in SNS and check
+the Lambda EMF samples in CloudWatch under TrophyQuest/PSN (Service dimension).
+SNS sends standard CloudWatch state changes to ALARM and OK. An initial OK
+notification can occur when monitoring starts.
+
+| Signal                                          | Trigger                                            | Response                                                                                                                       |
+|-------------------------------------------------|----------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------|
+| SsmFailure for each service                     | Any failure in one minute                          | Inspect Outcome, parameter presence and IAM/KMS access.                                                                        |
+| PsnFailure for each service                     | Minimum of 1 in two hourly periods                 | Check PsnRejected, PsnUnavailable and PsnUnknown for the affected Service. Only investigate rotation for persistent rejection. |
+| AWS/Lambda Errors for trophyquest-psn-refresher | At least one error in each of three hourly periods | Check logs for player failures, timeouts, database or authentication failures.                                                 |
+
+The custom metrics use Service=psn-fetcher or psn-refresher. A successful
+authentication in a period prevents that period from counting as all failed.
+Lambda Errors includes retries and all versions. Authentication and Lambda
+alarms can overlap. Missing data keeps the previous state when CloudWatch
+cannot find enough real samples in its evaluation range. Sparse fetcher calls
+may never produce two qualifying periods. These alarms do not detect a stopped
+schedule or predict credential expiry.
+
+To check the alert resources without contacting AWS, run
+`terraform test -filter=tests/psn_alerts.tftest.hcl` in the initialized production
+directory. The mock plans intentionally target only the alert resources.

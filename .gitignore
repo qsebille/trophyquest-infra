@@ -4,3 +4,4 @@
 *.tfplan
 crash.log
 crash.*.log
+/terraform/envs/prod/psn-alerts.auto.tfvars
