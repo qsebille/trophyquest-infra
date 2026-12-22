@@ -78,3 +78,53 @@ resource "aws_cloudwatch_metric_alarm" "psn_refresh_errors" {
   alarm_actions       = [aws_sns_topic.psn_alerts.arn]
   ok_actions          = [aws_sns_topic.psn_alerts.arn]
 }
+
+resource "aws_cloudwatch_metric_alarm" "psn_npsso_age" {
+  for_each = toset(["45", "55"])
+
+  alarm_name          = "trophyquest-${var.environment}-psn-npsso-age-${each.key}d"
+  alarm_description   = "The SSM parameter is at least ${each.key} days old. Review the PSN session and rotate with scripts/update-npsso.sh if needed. Age does not establish cookie expiry."
+  namespace           = "TrophyQuest/PSN"
+  metric_name         = "NpssoAgeDays"
+  dimensions          = { Service = "psn-refresher" }
+  unit                = "None"
+  statistic           = "Maximum"
+  period              = 3600
+  evaluation_periods  = 1
+  threshold           = tonumber(each.key)
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "ignore"
+  alarm_actions       = [aws_sns_topic.psn_alerts.arn]
+  ok_actions          = [aws_sns_topic.psn_alerts.arn]
+}
+
+resource "aws_cloudwatch_metric_alarm" "psn_refresh_inactive" {
+  alarm_name          = "trophyquest-${var.environment}-psn-refresher-inactive"
+  alarm_description   = "No PSN refresher invocation observed for three hours. Check the schedule, target permissions, throttling and Lambda metric delivery."
+  evaluation_periods  = 180
+  datapoints_to_alarm = 180
+  threshold           = 1
+  comparison_operator = "LessThanThreshold"
+  treat_missing_data  = "breaching"
+  alarm_actions       = [aws_sns_topic.psn_alerts.arn]
+  ok_actions          = [aws_sns_topic.psn_alerts.arn]
+
+  # Fill gaps before evaluation so older invocations cannot extend the window.
+  metric_query {
+    id          = "activity"
+    expression  = "FILL(invocations, 0)"
+    return_data = true
+  }
+
+  metric_query {
+    id          = "invocations"
+    return_data = false
+    metric {
+      namespace   = "AWS/Lambda"
+      metric_name = "Invocations"
+      dimensions  = { FunctionName = "trophyquest-psn-refresher" }
+      stat        = "Sum"
+      period      = 60
+    }
+  }
+}

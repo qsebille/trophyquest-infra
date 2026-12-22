@@ -202,8 +202,31 @@ authentication in a period prevents that period from counting as all failed.
 Lambda Errors includes retries and all versions. Authentication and Lambda
 alarms can overlap. Missing data keeps the previous state when CloudWatch
 cannot find enough real samples in its evaluation range. Sparse fetcher calls
-may never produce two qualifying periods. These alarms do not detect a stopped
-schedule or predict credential expiry.
+may never produce two qualifying periods.
+
+### NPSSO reminders and refresher inactivity
+
+Deploy the age-emitting refresher and verify an hourly sample under
+`TrophyQuest/PSN`, `NpssoAgeDays`, `Service=psn-refresher`, unit `None`.
+Two independent alarms notify the same confirmed SNS subscription when the
+hourly maximum reaches 45 and 55 days respectively. These are state changes,
+not daily emails. Both may fire together if the first sample is already 55+.
+Age counts whole days since the SSM parameter was written. Rewriting the same
+cookie resets it. Neither threshold predicts Sony expiry or revocation.
+
+Empty batches, failed SSM reads and unusable timestamps can omit age samples.
+Missing data preserves the previous state, so silence cannot confirm rotation.
+After running `scripts/update-npsso.sh`, check for a fresh low sample. An old
+maximum can delay OK until a later hourly period below the threshold.
+
+Keep the hourly schedule enabled. The inactivity alarm checks the sum of
+`AWS/Lambda Invocations` for `trophyquest-psn-refresher` over 180 consecutive
+one-minute periods. FILL substitutes zero for gaps and missing data also
+counts as breaching. No recent history can trigger ALARM immediately on setup.
+Delayed telemetry can cause a false alert. Check the schedule, permissions,
+throttles and logs. Any reported invocation restores OK, including retries,
+manual runs, empty batches and failures across all versions. Such calls can
+mask a stopped schedule. OK does not guarantee fresh player data.
 
 To check the alert resources without contacting AWS, run
 `terraform test -filter=tests/psn_alerts.tftest.hcl` in the initialized production

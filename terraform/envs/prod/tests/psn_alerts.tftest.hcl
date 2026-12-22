@@ -82,3 +82,50 @@ run "should_route_psn_failures_and_recoveries" {
     error_message = "Every alarm must preserve state on missing data and notify on failure and recovery."
   }
 }
+
+run "should_remind_on_parameter_age_and_detect_inactivity" {
+  command = plan
+  plan_options {
+    target = [
+      aws_cloudwatch_metric_alarm.psn_npsso_age,
+      aws_cloudwatch_metric_alarm.psn_refresh_inactive,
+    ]
+  }
+
+  assert {
+    condition = (
+      keys(aws_cloudwatch_metric_alarm.psn_npsso_age) == ["45", "55"] &&
+      alltrue([for days, alarm in aws_cloudwatch_metric_alarm.psn_npsso_age : (
+        alarm.namespace == "TrophyQuest/PSN" && alarm.metric_name == "NpssoAgeDays" &&
+        alarm.dimensions == tomap({ Service = "psn-refresher" }) && alarm.unit == "None" &&
+        alarm.statistic == "Maximum" && alarm.period == 3600 && alarm.evaluation_periods == 1 &&
+        alarm.threshold == tonumber(days) && alarm.comparison_operator == "GreaterThanOrEqualToThreshold" &&
+        alarm.treat_missing_data == "ignore"
+      )])
+    )
+    error_message = "Both age reminders must follow the refresher EMF contract and retain state across gaps."
+  }
+
+  assert {
+    condition = alltrue([for alarm in [aws_cloudwatch_metric_alarm.psn_refresh_inactive] : (
+      alarm.evaluation_periods == 180 && alarm.datapoints_to_alarm == 180 &&
+      alarm.threshold == 1 && alarm.comparison_operator == "LessThanThreshold" &&
+      alarm.treat_missing_data == "breaching" && length(alarm.metric_query) == 2 &&
+      anytrue([for q in alarm.metric_query : q.id == "activity" && q.return_data && q.expression == "FILL(invocations, 0)"]) &&
+      anytrue([for q in alarm.metric_query : q.id == "invocations" && !q.return_data && length(q.metric) == 1 &&
+        alltrue([for m in q.metric : m.namespace == "AWS/Lambda" && m.metric_name == "Invocations" &&
+          m.dimensions == tomap({ FunctionName = "trophyquest-psn-refresher" }) && m.period == 60 && m.stat == "Sum"
+        ])
+      ])
+    )])
+    error_message = "Require 180 consecutive minutes without a refresher invocation."
+  }
+
+  assert {
+    condition = alltrue([for alarm in concat(values(aws_cloudwatch_metric_alarm.psn_npsso_age), [aws_cloudwatch_metric_alarm.psn_refresh_inactive]) : (
+      contains(alarm.alarm_actions, aws_sns_topic.psn_alerts.arn) &&
+      contains(alarm.ok_actions, aws_sns_topic.psn_alerts.arn)
+    )])
+    error_message = "Route all reminders, inactivity and recovery notifications to the existing PSN topic."
+  }
+}
