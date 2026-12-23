@@ -231,3 +231,23 @@ mask a stopped schedule. OK does not guarantee fresh player data.
 To check the alert resources without contacting AWS, run
 `terraform test -filter=tests/psn_alerts.tftest.hcl` in the initialized production
 directory. The mock plans intentionally target only the alert resources.
+
+### PSN OAuth rollout
+
+The production Terraform stack provisions one encrypted on-demand DynamoDB
+table, two inline role policies restricted to GetItem/UpdateItem on the default
+key and GetParameter on the rollout switch, five shared CloudWatch alarms
+and the non-secret SSM parameter /trophyquest/psn/oauth-mode. The session
+contents are never Terraform inputs. Never scan or print the table.
+
+Review a fresh full plan and obtain explicit approval before applying.
+The initial switch value is disabled. Terraform ignores subsequent operator
+changes. After deploying both handlers through CI/CD, follow the application
+README to progress through refresher and enabled, or return to disabled.
+Changing the switch takes effect on the next active invocation.
+
+Shared Service=psn-oauth alarms use the existing SNS topic for ALARM and OK.
+Check store errors immediately, two lock timeouts per hour, three successful
+NPSSO fallbacks per 24-hour period and remaining refresh lifetime below seven
+days or one day. Missing samples preserve alarm state. No OAuth samples are
+expected while disabled. Existing inactivity and NPSSO age alarms still apply.

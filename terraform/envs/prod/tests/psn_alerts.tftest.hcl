@@ -129,3 +129,26 @@ run "should_remind_on_parameter_age_and_detect_inactivity" {
     error_message = "Route all reminders, inactivity and recovery notifications to the existing PSN topic."
   }
 }
+
+run "should_start_oauth_disabled_and_route_shared_session_alarms" {
+  command = plan
+  plan_options {
+    target = [aws_iam_role_policy.psn_oauth, aws_cloudwatch_metric_alarm.psn_oauth]
+  }
+
+  assert {
+    condition = (
+      aws_ssm_parameter.psn_oauth_mode.value == "disabled" &&
+      aws_dynamodb_table.psn_oauth.billing_mode == "PAY_PER_REQUEST" &&
+      aws_dynamodb_table.psn_oauth.hash_key == "sessionId" &&
+      length(aws_iam_role_policy.psn_oauth) == 2 &&
+      length(aws_cloudwatch_metric_alarm.psn_oauth) == 5 &&
+      alltrue([for alarm in aws_cloudwatch_metric_alarm.psn_oauth :
+        alarm.dimensions["Service"] == "psn-oauth" &&
+        contains(alarm.alarm_actions, aws_sns_topic.psn_alerts.arn) &&
+        contains(alarm.ok_actions, aws_sns_topic.psn_alerts.arn)
+      ])
+    )
+    error_message = "Provision a disabled shared session with alert and recovery notifications."
+  }
+}
