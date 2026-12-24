@@ -1,4 +1,8 @@
 mock_provider "aws" {
+  mock_resource "aws_cloudwatch_metric_alarm" {
+    override_during = plan
+  }
+
   mock_resource "aws_sns_topic" {
     override_during = plan
     defaults = {
@@ -150,5 +154,33 @@ run "should_start_oauth_disabled_and_route_shared_session_alarms" {
       ])
     )
     error_message = "Provision a disabled shared session with alert and recovery notifications."
+  }
+}
+
+run "should_build_psn_dashboard" {
+  command = plan
+  plan_options {
+    target = [aws_cloudwatch_dashboard.psn]
+  }
+
+  override_resource {
+    target          = aws_cloudwatch_metric_alarm.psn_refresh_errors
+    override_during = plan
+    values          = { arn = "arn:aws:cloudwatch:eu-west-3:123456789012:alarm:refresher-errors" }
+  }
+
+  assert {
+    condition = (
+      length(jsondecode(aws_cloudwatch_dashboard.psn.dashboard_body).widgets[4].properties.alarms) == 13 &&
+      contains(jsondecode(aws_cloudwatch_dashboard.psn.dashboard_body).widgets[4].properties.alarms, aws_cloudwatch_metric_alarm.psn_refresh_errors.arn)
+    )
+    error_message = "Include all PSN and OAuth alarms in the status widget."
+  }
+
+  assert {
+    condition = alltrue([for w in jsondecode(aws_cloudwatch_dashboard.psn.dashboard_body).widgets :
+      w.x + w.width <= 24 && (w.type == "alarm" || try(w.properties.region == var.aws_region && w.properties.period == 3600, false))
+    ])
+    error_message = "Use hourly regional metrics and stay within the CloudWatch grid."
   }
 }

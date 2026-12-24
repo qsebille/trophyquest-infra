@@ -251,3 +251,17 @@ Check store errors immediately, two lock timeouts per hour, three successful
 NPSSO fallbacks per 24-hour period and remaining refresh lifetime below seven
 days or one day. Missing samples preserve alarm state. No OAuth samples are
 expected while disabled. Existing inactivity and NPSSO age alarms still apply.
+
+## PSN CloudWatch dashboard
+
+After applying the reviewed production plan, open CloudWatch → Dashboards →
+Custom → `trophyquest-prod-psn`, or run `terraform output -raw psn_dashboard_url`
+from `terraform/envs/prod`. Edit the dashboard in `psn_dashboard.tf` to keep
+Terraform as the source of truth.
+
+The default window is 24 hours with hourly buckets. Summary cards show the
+latest available bucket, not daily totals. Counts include retries. Queue age
+uses player update times, and NPSSO age measures time since the SSM write.
+Missing samples do not imply success. The fetcher runs on demand and OAuth
+charts can be empty when shared sessions are disabled. The alarm panel lists
+existing alarms with active incidents first. No additional alerts are created.
